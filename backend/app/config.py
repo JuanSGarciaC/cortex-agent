@@ -29,17 +29,22 @@ CORS_ORIGINS = os.getenv(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
 ).split(",")
 
-# USD per million tokens (input, output). Unknown models cost 0 in the tracker.
+# USD per million tokens (input, output, cache read). Unknown models cost 0 in the tracker.
+# shortcut: Haiku 5.5 uses its rate for prompts up to 100k tokens; add the long-prompt tier if it becomes the agent model.
 PRICES = {
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-opus-5-6": (4.00, 20.00, 0.20),
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-sonnet-5-6": (2.00, 10.00, 0.10),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
+CACHE_WRITE_MULTIPLIER = 1.25  # 5-minute cache, the one the harness uses
 
 
-def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    pin, pout = PRICES.get(model, (0.0, 0.0))
-    return (input_tokens * pin + output_tokens * pout) / 1_000_000
+def cost_usd(model: str, input_tokens: int, output_tokens: int, cache_read: int = 0, cache_write: int = 0) -> float:
+    """`input_tokens` as the API reports it: it excludes the tokens read from or written to the cache."""
+    pin, pout, pread = PRICES.get(model, (0.0, 0.0, 0.0))
+    return (input_tokens * pin + output_tokens * pout + cache_read * pread + cache_write * pin * CACHE_WRITE_MULTIPLIER) / 1_000_000
 
 
 def has_llm_credentials() -> bool:

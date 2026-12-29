@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import db, evals, llm, memory, rag
@@ -308,3 +309,22 @@ def test_api_upload_chat_stream_and_trace():
         tools = client.get("/api/tools").json()["tools"]
         assert any(t["name"] == "rag_search" for t in tools)
         assert client.get("/api/stats").json()["documents"] == 1
+
+
+def test_cost_counts_cached_tokens():
+    from app import config
+
+    assert config.cost_usd("claude-opus-5-5", 1_000_000, 0) == pytest.approx(4.0)
+    assert config.cost_usd("claude-opus-5-5", 0, 0, cache_read=1_000_000) == pytest.approx(0.20)
+    assert config.cost_usd("claude-opus-5-5", 0, 0, cache_write=1_000_000) == pytest.approx(5.0)
+
+
+def test_budget_stops_a_run_whose_input_is_mostly_cache_writes():
+    from app import config
+
+    step = tool_use("rag_list_documents", {})
+    step.usage.cache_creation_input_tokens = int(config.MAX_COST_USD / 5 * 1_000_000) + 1
+    client = FakeClient([step, final("no debería llegar aquí")])
+    llm.set_client(client)
+    result = asyncio.run(run_agent("hola", extract_memory=False))
+    assert result["status"] == "budget" and len(client.calls) == 1

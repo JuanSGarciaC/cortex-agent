@@ -159,7 +159,7 @@ async def upload_document(file: UploadFile = File(...)):
     if len(data) > rag.MAX_UPLOAD_BYTES:
         raise HTTPException(413, "El archivo supera 10 MB")
     try:
-        text = rag.extract_text(name, data)
+        text = await asyncio.to_thread(rag.extract_text, name, data)  # a large PDF must not freeze live chats
         return await asyncio.to_thread(rag.ingest, Path(name).stem, text, name)
     except ValueError as exc:
         raise HTTPException(400, str(exc))

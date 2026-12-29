@@ -122,7 +122,9 @@ async def run_agent(
                 )
                 usage = response.usage
                 in_tok, out_tok = usage.input_tokens or 0, usage.output_tokens or 0
-                step_cost = config.cost_usd(response.model, in_tok, out_tok)
+                cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+                cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+                step_cost = config.cost_usd(response.model, in_tok, out_tok, cache_read, cache_write)
                 totals["input_tokens"] += in_tok
                 totals["output_tokens"] += out_tok
                 totals["cost_usd"] += step_cost
@@ -133,7 +135,8 @@ async def run_agent(
                     stop_reason=response.stop_reason,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
-                    cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+                    cache_read_tokens=cache_read,
+                    cache_write_tokens=cache_write,
                     cost_usd=round(step_cost, 6),
                     ms=round((time.perf_counter() - t0) * 1000),
                 )
