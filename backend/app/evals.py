@@ -97,7 +97,7 @@ async def judge(question: str, reference: str, contexts: list[str], answer: str)
 async def _run_case(kind: str, case: dict, k: int) -> tuple[bool, dict, str]:
     expected = case.get("expected_docs", [])
     if kind == "retrieval":
-        hits = rag.search(case["question"], k)
+        hits = await asyncio.to_thread(rag.search, case["question"], k)
         titles = [h["title"] for h in hits]
         scores = retrieval_metrics(titles, expected)
         return scores["recall"] >= 1.0, scores, json.dumps(titles, ensure_ascii=False)

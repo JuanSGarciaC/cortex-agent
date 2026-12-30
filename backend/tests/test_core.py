@@ -328,3 +328,98 @@ def test_budget_stops_a_run_whose_input_is_mostly_cache_writes():
     llm.set_client(client)
     result = asyncio.run(run_agent("hola", extract_memory=False))
     assert result["status"] == "budget" and len(client.calls) == 1
+
+
+def test_truncated_tool_call_does_not_break_the_next_turn():
+    """The API answers 400 to a stored tool_use without its tool_result, and the conversation would be dead for good."""
+    cut = [{"type": "text", "text": "Busco"}, {"type": "tool_use", "id": "tu_1", "name": "rag_search", "input": {}}]
+    for reason, status in [("max_tokens", "truncated"), ("model_context_window_exceeded", "truncated"), ("refusal", "refused")]:
+        llm.set_client(FakeClient([Response(cut, reason)]))
+        result = asyncio.run(run_agent("hola", extract_memory=False))
+        assert result["status"] == status
+        fake = FakeClient([final("ok")])
+        llm.set_client(fake)
+        asyncio.run(run_agent("sigo", conversation_id=result["conversation_id"], extract_memory=False))
+        sent = fake.calls[0]["messages"]
+        assert [m["role"] for m in sent] == ["user", "assistant", "user"]
+        assert [b["type"] for b in sent[1]["content"]] == ["text"]
+
+
+def test_budget_also_stops_paused_turns():
+    from app import config
+
+    paused = Response([{"type": "text", "text": "sigo"}], "pause_turn")
+    paused.usage.input_tokens = int(config.MAX_COST_USD / 4 * 1_000_000) + 1
+    client = FakeClient([paused, final("no debería llegar aquí")])
+    llm.set_client(client)
+    result = asyncio.run(run_agent("hola", extract_memory=False))
+    assert result["status"] == "budget" and len(client.calls) == 1
+
+
+def test_embeddings_never_run_on_the_event_loop(seeded):
+    """While a big document is being indexed the embedder is locked: waiting for it on the loop froze every request."""
+    import threading
+
+    from app import embed
+    from tests.conftest import fake_embed
+
+    memory.save("El usuario prefiere viñetas", "preferencia")
+    threads = []
+
+    def spy(texts):
+        threads.append(threading.current_thread())
+        return fake_embed(texts)
+
+    async def go():
+        await run_agent("¿viñetas?")
+        await evals._run_case("retrieval", {"question": "vacaciones", "expected_docs": []}, 3)
+
+    embed.set_embedder(spy)
+    llm.set_client(FakeClient([tool_use("rag_search", {"query": "vacaciones"}), final("ok")],
+                              facts=[memory.Fact(content="Trabaja en Cali", kind="hecho")]))
+    asyncio.run(go())
+    assert len(threads) == 4 and threading.main_thread() not in threads
+
+
+def test_hung_mcp_server_does_not_hang_the_agent(monkeypatch):
+    import sys
+
+    from app import config, tools
+
+    monkeypatch.setattr(tools, "EXTERNAL_TIMEOUT_S", 1)
+    spec = {"command": sys.executable, "args": ["-c", "import time; time.sleep(60)"]}
+    config.MCP_SERVERS_FILE.write_text(json.dumps({"servers": {"colgado": spec}}), encoding="utf-8")
+
+    async def go():
+        async with ToolHub() as hub:
+            return {t["name"] for t in hub.anthropic_tools()}, hub.errors
+
+    names, errors = asyncio.run(asyncio.wait_for(go(), 20))
+    assert "rag_search" in names and "colgado" in errors
+
+
+def test_running_conversation_cannot_be_deleted_until_it_ends():
+    """Deleting it mid-run left trace events behind that no view could delete, and broke the stream."""
+    with TestClient(app) as client:
+        seen = []
+
+        def respond(_):
+            with db.session() as conn:
+                conv_id = conn.execute("SELECT conv_id FROM runs WHERE status='running'").fetchone()[0]
+            seen.append((conv_id, client.delete(f"/api/conversations/{conv_id}").status_code))
+            return final("Listo.")
+
+        llm.set_client(FakeClient([respond]))
+        result = asyncio.run(run_agent("hola", extract_memory=False))
+        assert seen == [(result["conversation_id"], 409)] and result["status"] == "ok"
+        assert client.delete(f"/api/conversations/{result['conversation_id']}").status_code == 200
+
+
+def test_runs_cut_by_a_restart_are_closed_on_startup():
+    with db.session() as conn:
+        conv_id = conn.execute("INSERT INTO conversations(title) VALUES ('x')").lastrowid
+        conn.execute("INSERT INTO runs(conv_id, status, question) VALUES (?, 'running', 'x')", (conv_id,))
+    with TestClient(app) as client:
+        turn = client.get(f"/api/conversations/{conv_id}").json()["turns"][0]
+        assert turn["status"] == "error" and turn["answer"]
+        assert client.delete(f"/api/conversations/{conv_id}").status_code == 200

@@ -10,6 +10,7 @@ from . import config
 from .mcp_server import server as own_server
 
 OWN = "cortex"
+EXTERNAL_TIMEOUT_S = 60  # per request to an external server; enough for `npx -y` to download it the first time
 _SAFE = re.compile(r"[^a-zA-Z0-9_-]")
 
 
@@ -43,7 +44,7 @@ class ToolHub:
                     params = StdioServerParameters(
                         command=spec["command"], args=spec.get("args", []), env=spec.get("env")
                     )
-                    await self._connect(_SAFE.sub("_", name), params)
+                    await self._connect(_SAFE.sub("_", name), params, EXTERNAL_TIMEOUT_S)
                 except Exception as exc:  # one broken server must not take the agent down
                     self.errors[name] = f"{type(exc).__name__}: {exc}"
         return self
@@ -51,8 +52,8 @@ class ToolHub:
     async def __aexit__(self, *exc):
         await self._stack.aclose()
 
-    async def _connect(self, name: str, target) -> None:
-        client = await self._stack.enter_async_context(Client(target))
+    async def _connect(self, name: str, target, timeout: float | None = None) -> None:
+        client = await self._stack.enter_async_context(Client(target, read_timeout_seconds=timeout))
         self.clients[name] = client
         listed = await client.list_tools()
         for tool in listed.tools:
