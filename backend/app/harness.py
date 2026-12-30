@@ -92,7 +92,7 @@ async def run_agent(
     new_messages: list[dict] = []
 
     try:
-        recalled = memory.recall(message, k=5) if use_memory else []
+        recalled = await asyncio.to_thread(memory.recall, message, 5) if use_memory else []
         tracer.emit("memory_recall", items=[{"id": m["id"], "content": m["content"], "kind": m["kind"], "similarity": m["similarity"]} for m in recalled])
         text = message
         if recalled:
@@ -153,40 +153,40 @@ async def run_agent(
                     content.append(data)
                 texts = [b["text"] for b in content if b.get("type") == "text"]
 
-                if response.stop_reason == "tool_use":
+                if response.stop_reason in ("tool_use", "pause_turn"):
                     new_messages.append({"role": "assistant", "content": content})
-                    calls = [b for b in content if b.get("type") == "tool_use"]
-                    results = await asyncio.gather(*(_run_tool(hub, tracer, step, c) for c in calls))
-                    for call, (output, is_error) in zip(calls, results):
-                        tools_used.append(call["name"])
-                        if call["name"] == "rag_search" and not is_error:
-                            retrieved.extend(_chunk_ids(output))
-                            contexts.append(output)
-                    new_messages.append(
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "tool_result", "tool_use_id": c["id"], "content": out, "is_error": err}
-                                for c, (out, err) in zip(calls, results)
-                            ],
-                        }
-                    )
+                    if response.stop_reason == "tool_use":
+                        calls = [b for b in content if b.get("type") == "tool_use"]
+                        results = await asyncio.gather(*(_run_tool(hub, tracer, step, c) for c in calls))
+                        for call, (output, is_error) in zip(calls, results):
+                            tools_used.append(call["name"])
+                            if call["name"] == "rag_search" and not is_error:
+                                retrieved.extend(_chunk_ids(output))
+                                contexts.append(output)
+                        new_messages.append(
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "tool_result", "tool_use_id": c["id"], "content": out, "is_error": err}
+                                    for c, (out, err) in zip(calls, results)
+                                ],
+                            }
+                        )
                     if totals["cost_usd"] >= config.MAX_COST_USD:
                         status, answer = "budget", "Se alcanzó el límite de costo del run antes de terminar."
                         break
-                    continue
-                if response.stop_reason == "pause_turn":
-                    new_messages.append({"role": "assistant", "content": content})
                     continue
 
                 if response.stop_reason == "refusal":
                     status = "refused"
                     answer = "\n".join(texts) or "El modelo declinó responder esta solicitud."
-                elif response.stop_reason == "max_tokens":
+                elif response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
                     status = "truncated"
                     answer = "\n".join(texts) + "\n\n(Respuesta cortada por el límite de tokens.)"
                 else:
                     answer = "\n".join(texts)
+                if status != "ok":
+                    content = []  # a cut turn can hold a tool_use with no result, and the API rejects that history: store only the text
                 new_messages.append({"role": "assistant", "content": content or [{"type": "text", "text": answer or "(sin respuesta)"}]})
                 break
             else:
@@ -241,7 +241,7 @@ async def run_agent(
 async def _remember(tracer: Tracer, message: str, answer: str, run_id: int) -> None:
     try:
         for fact in await memory.extract(message, answer):
-            saved = memory.save(fact.content, fact.kind, run_id)
+            saved = await asyncio.to_thread(memory.save, fact.content, fact.kind, run_id)
             if not saved["duplicate"]:
                 tracer.emit("memory_write", id=saved["id"], content=saved["content"], kind=saved["kind"])
     except Exception as exc:  # memory is best-effort; the answer is already saved

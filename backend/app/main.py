@@ -16,6 +16,8 @@ from .tools import ToolHub
 @asynccontextmanager
 async def lifespan(_app):
     db.init()
+    with db.session() as conn:  # nothing runs yet: these were cut by a restart and would look alive forever
+        conn.execute("UPDATE runs SET status='error' WHERE status='running'")
     # Load the embedding model in the background so the first chat does not pay for it.
     warmup = asyncio.create_task(asyncio.to_thread(embed.embed, ["calentamiento"]))
     yield
@@ -104,13 +106,16 @@ def conversation(conv_id: int):
         ):
             data = json.loads(r["data"])
             answers[r["run_id"]] = data.get("text") or data.get("message", "")
-    turns = [{"run_id": r["id"], "question": r["question"], "answer": answers.get(r["id"], ""), "status": r["status"]} for r in runs]
+    cut = "El servidor se reinició antes de terminar este run."
+    turns = [{"run_id": r["id"], "question": r["question"], "answer": answers.get(r["id"], cut if r["status"] == "error" else ""), "status": r["status"]} for r in runs]
     return {**dict(conv), "turns": turns}
 
 
 @app.delete("/api/conversations/{conv_id}")
 def delete_conversation(conv_id: int):
     with db.session() as conn:
+        if conn.execute("SELECT 1 FROM runs WHERE conv_id=? AND status='running'", (conv_id,)).fetchone():
+            raise HTTPException(409, "El agente sigue respondiendo en esta conversación. Bórrala cuando termine.")
         if not conn.execute("DELETE FROM conversations WHERE id=?", (conv_id,)).rowcount:
             raise HTTPException(404, "La conversación no existe")
         conn.execute("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE conv_id=?)", (conv_id,))
