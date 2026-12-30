@@ -4,7 +4,7 @@ import json
 import anthropic
 import pydantic
 
-from . import config
+from . import config, db
 
 _client = None
 
@@ -29,8 +29,27 @@ def client():
     return _client
 
 
-async def structured(schema, prompt: str, max_tokens: int = 2000):
-    """Small-model call returning a `schema` instance, or None if two attempts yield nothing usable."""
+def usage(response) -> tuple[int, int, int, int]:
+    """Tokens of a response: input, output, cache read, cache write."""
+    u = response.usage
+    names = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    return tuple(getattr(u, name, 0) or 0 for name in names)
+
+
+def _charge(run_id: int, response) -> None:
+    tokens = usage(response)
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE runs SET input_tokens=input_tokens+?, output_tokens=output_tokens+?, cost_usd=cost_usd+? WHERE id=?",
+            (*tokens[:2], config.cost_usd(response.model, *tokens), run_id),
+        )
+
+
+async def structured(schema, prompt: str, run_id: int, max_tokens: int = 2000):
+    """Small-model call returning a `schema` instance, or None if two attempts yield nothing usable.
+
+    Its cost is added to `run_id`, whose row must already hold the agent's own totals.
+    shortcut: a reply that fails validation is not counted, the SDK raises without its usage; call the raw API if it matters."""
     # Ollama's Anthropic endpoint ignores output_format, so the prompt also carries the schema.
     instruction = (
         "\n\nResponde únicamente con un objeto JSON con los valores, sin Markdown y sin repetir el esquema. JSON Schema:\n"
@@ -45,6 +64,7 @@ async def structured(schema, prompt: str, max_tokens: int = 2000):
                 messages=[{"role": "user", "content": prompt + instruction}],
                 output_format=schema,
             )
+            _charge(run_id, response)
             if response.parsed_output is not None:
                 return response.parsed_output
         except pydantic.ValidationError as exc:

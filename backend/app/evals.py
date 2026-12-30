@@ -78,7 +78,7 @@ faithfulness: 5 si toda afirmación está respaldada por los fragmentos (o la re
 relevance: 5 si responde la pregunta y coincide con la referencia, 1 si no responde."""
 
 
-async def judge(question: str, reference: str, contexts: list[str], answer: str) -> dict:
+async def judge(question: str, reference: str, contexts: list[str], answer: str, run_id: int) -> dict:
     v = await llm.structured(
         Verdict,
         JUDGE_PROMPT.format(
@@ -87,6 +87,7 @@ async def judge(question: str, reference: str, contexts: list[str], answer: str)
             contexts="\n---\n".join(contexts)[:12000] or "(ninguno)",
             answer=answer,
         ),
+        run_id,
     )
     if v is None:
         raise RuntimeError("El juez no devolvió un veredicto válido")
@@ -119,10 +120,13 @@ async def _run_case(kind: str, case: dict, k: int) -> tuple[bool, dict, str]:
     if expected:
         scores.update(retrieval_metrics(_doc_titles(result["retrieved"]), expected))
     try:
-        verdict = await judge(case["question"], case.get("reference", ""), result["contexts"], result["answer"])
+        verdict = await judge(case["question"], case.get("reference", ""), result["contexts"], result["answer"], result["run_id"])
     except Exception as exc:  # a broken judge must not hide the agent's answer
         scores["error"] = f"Juez: {llm.describe_error(exc)}"
         return False, scores, result["answer"]
+    finally:  # the judge spends too, even when its verdict is unusable
+        with db.session() as conn:
+            scores["cost_usd"] = round(conn.execute("SELECT cost_usd FROM runs WHERE id=?", (result["run_id"],)).fetchone()[0], 6)
     scores.update(verdict)
     passed = scores["tool_ok"] == 1.0 and verdict["faithfulness"] >= 4 and verdict["relevance"] >= 4
     return passed, scores, result["answer"]

@@ -114,7 +114,7 @@ No tiene límite de peticiones, pero una respuesta puede tardar de 30 s a 3 min 
 | `AGENT_MODEL` | `claude-opus-5-5` (sin probar) |
 | `SMALL_MODEL` (juez y extracción de memoria) | `claude-haiku-5-5` (sin probar) |
 | `AGENT_EFFORT` | `medium` |
-| `MAX_STEPS` / `MAX_COST_USD` | `8` / `0.50` |
+| `MAX_STEPS` / `MAX_COST_USD` | `8` / `0.50`. El límite cuenta las llamadas del agente; el juez y la extracción de memoria van después y se suman al costo del run. |
 | `EMBED_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. Si lo cambias, usa una base nueva: los vectores guardados no sirven con otro modelo y la búsqueda falla. |
 
 ## Usar el servidor MCP desde otro cliente
@@ -151,7 +151,7 @@ El comando sale con código 1 si la tasa de aprobados queda bajo `--min-pass`. E
 cd backend && python -m pytest -q
 ```
 
-Son 34 tests (salida en [`docs/evidencias/tests.txt`](docs/evidencias/tests.txt)). Usan un cliente LLM falso con respuestas guionadas y embeddings deterministas, así que no gastan API ni descargan modelos. Cubren el bucle del harness (herramientas, límites de pasos y de costo, turnos cortados, rechazo, falta de credenciales), MCP en proceso, la búsqueda híbrida, la memoria, los evals (incluido el juez), la API con SSE y el traductor de Gemini.
+Son 38 tests (salida en [`docs/evidencias/tests.txt`](docs/evidencias/tests.txt)). Usan un cliente LLM falso con respuestas guionadas y embeddings deterministas, así que no gastan API ni descargan modelos. Cubren el bucle del harness (herramientas, límites de pasos y de costo, turnos cortados, rechazo, falta de credenciales), MCP en proceso, la búsqueda híbrida, la memoria, los evals (incluido el juez), la API con SSE y el traductor de Gemini.
 
 El frontend no tiene tests unitarios; la CI comprueba que compile (`cd frontend && npm ci && npm run build`, con TypeScript estricto). La vista Inicio se revisó en Edge sin interfaz a 1440 px y a 390 px, con `prefers-reduced-motion` y sin JavaScript: sin errores de consola ni scroll horizontal. Para verla tú, abre http://localhost:5173 y baja hasta la traza; para comprobar el modo sin animaciones, activa "Efectos de animación: desactivado" en Windows (o `prefers-reduced-motion` en las DevTools).
 
@@ -162,7 +162,7 @@ El frontend no tiene tests unitarios; la CI comprueba que compile (`cd frontend 
 - **Búsqueda vectorial por fuerza bruta en numpy.** Va bien hasta unos 50 mil fragmentos; más allá conviene `sqlite-vec`.
 - **PCA en lugar de UMAP** para el mapa 2D: menos dependencias, a cambio de grupos menos separados.
 - **Los servidores MCP externos se abren en cada run.** Es simple y aísla fallos, pero agrega latencia si son lentos al arrancar. El que no responde en 60 s se descarta y el agente sigue sin él.
-- **Sin autenticación.** Es una app local de un solo usuario; no la expongas a internet tal cual. Rechaza las peticiones que vienen de otros sitios web (`CORS_ORIGINS`).
+- **Sin autenticación.** Es una app local de un solo usuario; no la expongas a internet tal cual. Rechaza las peticiones que vienen de otros sitios web o con otro nombre de host (`CORS_ORIGINS`).
 - **Borrar una conversación borra sus trazas** (no se puede mientras el agente responde en ella), pero no los hechos de memoria que salieron de ella: esos se borran en la vista Memoria.
 
 ## Licencia

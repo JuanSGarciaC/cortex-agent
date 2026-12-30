@@ -44,6 +44,7 @@ class Response:
 class Parsed:
     def __init__(self, value):
         self.parsed_output = value
+        self.usage, self.model = Usage(1000, 200), "claude-haiku-5-5"
 
 
 class FakeClient:

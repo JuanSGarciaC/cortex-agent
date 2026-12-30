@@ -120,10 +120,7 @@ async def run_agent(
                     betas=[FALLBACK_BETA],
                     fallbacks="default",
                 )
-                usage = response.usage
-                in_tok, out_tok = usage.input_tokens or 0, usage.output_tokens or 0
-                cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
-                cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+                in_tok, out_tok, cache_read, cache_write = llm.usage(response)
                 step_cost = config.cost_usd(response.model, in_tok, out_tok, cache_read, cache_write)
                 totals["input_tokens"] += in_tok
                 totals["output_tokens"] += out_tok
@@ -240,7 +237,7 @@ async def run_agent(
 
 async def _remember(tracer: Tracer, message: str, answer: str, run_id: int) -> None:
     try:
-        for fact in await memory.extract(message, answer):
+        for fact in await memory.extract(message, answer, run_id):
             saved = await asyncio.to_thread(memory.save, fact.content, fact.kind, run_id)
             if not saved["duplicate"]:
                 tracer.emit("memory_write", id=saved["id"], content=saved["content"], kind=saved["kind"])

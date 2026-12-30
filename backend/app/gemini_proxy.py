@@ -9,14 +9,16 @@ import uuid
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config  # noqa: F401  (loads backend/.env)
+from . import config
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 SIGNATURE_SEP = "."  # Gemini requires thought signatures back; the tool id carries them so the proxy stays stateless
 STOP_REASONS = {"STOP": "end_turn", "MAX_TOKENS": "max_tokens"}
 
 app = FastAPI(title="Anthropic to Gemini proxy")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 
 
 def _to_part(block: dict, tool_names: dict[str, str]) -> dict | None:
@@ -100,7 +102,11 @@ def from_gemini(data: dict, model: str) -> dict:
         "content": content,
         "stop_reason": stop_reason,
         "stop_sequence": None,
-        "usage": {"input_tokens": usage.get("promptTokenCount", 0), "output_tokens": usage.get("candidatesTokenCount", 0)},
+        "usage": {
+            "input_tokens": usage.get("promptTokenCount", 0),
+            # Gemini bills the reasoning as output but reports it apart.
+            "output_tokens": usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0),
+        },
     }
 
 
