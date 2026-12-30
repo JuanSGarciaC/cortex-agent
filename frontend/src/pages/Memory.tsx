@@ -57,8 +57,11 @@ export default function MemoryPage() {
   }
 
   async function remove(id: number) {
-    await api.deleteMemory(id);
-    await load();
+    setError('');
+    try {
+      await api.deleteMemory(id);
+      await load();
+    } catch (err) { setError((err as Error).message); }
   }
 
   const counts = KINDS.map((k) => [k, nodes.filter((n) => n.kind === k).length] as const);

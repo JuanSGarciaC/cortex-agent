@@ -44,7 +44,7 @@ function buildGraph(events: TraceEvent[], selected: number | null) {
           : e.type === 'error' ? d.where : e.type === 'answer' ? d.status : d.model ?? '';
       nodes.push({
         id: `n${e.seq}`, type: 'step', position: { x: (col % COLS_PER_ROW) * 230, y: Math.floor(col / COLS_PER_ROW) * 170 + (i - (group.length - 1) / 2) * 70 },
-        data: { title: e.type === 'tool_call' ? d.name : e.type === 'llm_call' ? `Modelo · paso ${d.step}` : EVENT_META[e.type]?.label ?? e.type, sub, type: e.type, event: res ?? e, err: e.type === 'error' || !!res?.data.is_error, selected: selected === e.seq },
+        data: { title: e.type === 'tool_call' ? d.name : e.type === 'llm_call' ? `Modelo · paso ${d.step}` : EVENT_META[e.type]?.label ?? e.type, sub, type: e.type, event: res ?? e, err: e.type === 'error' || !!res?.data.is_error, selected: selected === (res ?? e).seq },
       });
     });
     prev.forEach((p) => ids.forEach((id) => edges.push({ id: `${p}-${id}`, source: p, target: id, animated: true, style: { stroke: '#c8ff3d88', strokeWidth: 1.5 } })));
@@ -101,7 +101,9 @@ export default function Traces() {
   useEffect(() => {
     if (active == null) return;
     setSelected(null);
-    api.runEvents(active).then((r) => setEvents(r.events)).catch((e) => setError(e.message));
+    let stale = false; // clicking another run before this one loads
+    api.runEvents(active).then((r) => { if (!stale) setEvents(r.events); }).catch((e) => { if (!stale) setError(e.message); });
+    return () => { stale = true; };
   }, [active]);
 
   const graph = useMemo(() => buildGraph(events, selected?.seq ?? null), [events, selected]);

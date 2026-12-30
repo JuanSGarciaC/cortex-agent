@@ -5,7 +5,7 @@ import { MessageSquare, RotateCcw } from 'lucide-react';
 import Timeline from './Timeline';
 import type { TraceEvent } from '../lib/api';
 
-const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+export const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const canAnimate = () => !reducedMotion() && 'IntersectionObserver' in window;
 
 /** True once the element has entered the viewport (or right away when we can't or shouldn't animate). */

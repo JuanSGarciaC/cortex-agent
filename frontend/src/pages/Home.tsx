@@ -4,7 +4,7 @@ import { ArrowRight, Brain, Database, FlaskConical, GitBranch, MessageSquare, Wr
 import SwarmCursor from '../components/SwarmCursor';
 import '../components/SwarmCursor.css';
 import { api, fmtUsd, type Stats } from '../lib/api';
-import { CountUp, Reveal, SplitText, TraceDemo } from '../components/HomeFx';
+import { CountUp, reducedMotion, Reveal, SplitText, TraceDemo } from '../components/HomeFx';
 
 const MODULES = [
   { to: '/chat', icon: MessageSquare, title: 'Harness propio', text: 'Bucle del agente sobre la Messages API: límites de pasos y costo, herramientas en paralelo, trazas por paso.', tag: 'Agente', cover: 'loop' },
@@ -15,10 +15,13 @@ const MODULES = [
   { to: '/trazas', icon: GitBranch, title: 'Observabilidad', text: 'Cada run como grafo y cascada de tiempos: tokens, costo, latencia y errores.', tag: 'Trazas', cover: 'trace' },
 ];
 
+// CSS cannot stop SVG animations: with reduced motion, freeze them once every dot is in place.
+const holdStill = (svg: SVGSVGElement | null) => { if (svg && reducedMotion()) { svg.setCurrentTime(4); svg.pauseAnimations(); } };
+
 function Cover({ kind }: { kind: string }) {
   if (kind === 'rag')
     return (
-      <svg viewBox="0 0 300 150" width="100%" height="100%" aria-hidden>
+      <svg viewBox="0 0 300 150" width="100%" height="100%" aria-hidden ref={holdStill}>
         {Array.from({ length: 46 }, (_, i) => {
           const a = i * 2.4, r = 18 + (i % 9) * 6;
           return <circle key={i} cx={150 + Math.cos(a) * r * 2} cy={75 + Math.sin(a) * r} r={i % 7 === 0 ? 4 : 2.2} fill={['#c8ff3d', '#5ee6ff', '#b18cff'][i % 3]} opacity={0.75}><animate attributeName="opacity" values="0.3;0.9;0.3" dur={`${2 + (i % 5)}s`} repeatCount="indefinite" /></circle>;
@@ -27,7 +30,7 @@ function Cover({ kind }: { kind: string }) {
     );
   if (kind === 'mem')
     return (
-      <svg viewBox="0 0 300 150" width="100%" height="100%" aria-hidden>
+      <svg viewBox="0 0 300 150" width="100%" height="100%" aria-hidden ref={holdStill}>
         {[[60, 50, 140, 90], [140, 90, 230, 45], [140, 90, 200, 120], [60, 50, 90, 115], [230, 45, 260, 100]].map(([a, b, c, d], i) => <line key={i} x1={a} y1={b} x2={c} y2={d} stroke="#ffffff22" />)}
         {[[60, 50, '#c8ff3d'], [140, 90, '#5ee6ff'], [230, 45, '#ff8f5e'], [200, 120, '#b18cff'], [90, 115, '#5ee6ff'], [260, 100, '#c8ff3d']].map(([x, y, c], i) => (
           <circle key={i} cx={x as number} cy={y as number} r={7} fill={c as string}><animate attributeName="r" values="6;9;6" dur={`${2.5 + i * 0.4}s`} repeatCount="indefinite" /></circle>
@@ -52,7 +55,7 @@ function Cover({ kind }: { kind: string }) {
     );
   const color = kind === 'mcp' ? '#5ee6ff' : '#c8ff3d';
   return (
-    <svg viewBox="0 0 300 150" width="100%" height="100%" aria-hidden>
+    <svg viewBox="0 0 300 150" width="100%" height="100%" aria-hidden ref={holdStill}>
       <circle cx="150" cy="75" r="44" fill="none" stroke={`${color}44`} strokeDasharray="3 6"><animateTransform attributeName="transform" type="rotate" from="0 150 75" to="360 150 75" dur="18s" repeatCount="indefinite" /></circle>
       <circle cx="150" cy="75" r="16" fill={color} opacity="0.85" />
       {[0, 1, 2, 3].map((i) => (
