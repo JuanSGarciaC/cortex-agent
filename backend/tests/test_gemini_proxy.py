@@ -4,13 +4,20 @@ from app.gemini_proxy import app, from_gemini, to_gemini
 
 
 def test_requires_auth_header_and_key(monkeypatch):
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://localhost")
     body = {"model": "m", "messages": []}
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     assert client.post("/v1/messages", json=body).status_code == 401  # a web page cannot spend the key
     monkeypatch.delenv("GEMINI_API_KEY")
     missing = client.post("/v1/messages", json=body, headers={"x-api-key": "local"})
     assert missing.status_code == 401 and "GEMINI_API_KEY" in missing.text
+
+
+def test_rejects_a_foreign_host(monkeypatch):
+    """DNS rebinding makes the page same-origin, so it can also send the auth header: only the Host is left to check."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    client = TestClient(app, base_url="http://evil.example:8787")
+    assert client.post("/v1/messages", json={}, headers={"x-api-key": "local"}).status_code == 400
 
 
 def test_tool_round_trip_keeps_signature_and_name():
@@ -27,12 +34,12 @@ def test_tool_round_trip_keeps_signature_and_name():
                     },
                 }
             ],
-            "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 3},
+            "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 3, "thoughtsTokenCount": 40},
         },
         "gemini-x",
     )
     assert reply["stop_reason"] == "tool_use"
-    assert reply["usage"] == {"input_tokens": 7, "output_tokens": 3}
+    assert reply["usage"] == {"input_tokens": 7, "output_tokens": 43}
     assert [b["type"] for b in reply["content"]] == ["tool_use"]
     call = reply["content"][0]
 

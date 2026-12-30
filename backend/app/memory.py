@@ -99,6 +99,6 @@ EXTRACT_PROMPT = (
 )
 
 
-async def extract(user_text: str, answer: str) -> list[Fact]:
-    parsed = await llm.structured(Facts, EXTRACT_PROMPT.format(user=user_text, answer=answer[:4000]))
+async def extract(user_text: str, answer: str, run_id: int) -> list[Fact]:
+    parsed = await llm.structured(Facts, EXTRACT_PROMPT.format(user=user_text, answer=answer[:4000]), run_id)
     return parsed.facts[:3] if parsed else []

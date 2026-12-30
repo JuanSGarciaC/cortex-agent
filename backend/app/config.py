@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -28,6 +29,8 @@ MCP_SERVERS_FILE = Path(os.getenv("MCP_SERVERS_FILE", BASE_DIR / "mcp_servers.js
 CORS_ORIGINS = os.getenv(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
 ).split(",")
+# DNS rebinding: a foreign page can point its own domain at 127.0.0.1 and send no Origin; its Host gives it away.
+ALLOWED_HOSTS = [urlsplit(origin).hostname or origin for origin in CORS_ORIGINS]
 
 # USD per million tokens (input, output, cache read). Unknown models cost 0 in the tracker.
 # shortcut: Haiku 5.5 uses its rate for prompts up to 100k tokens; add the long-prompt tier if it becomes the agent model.

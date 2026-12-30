@@ -7,6 +7,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db, embed, evals, llm, memory, rag
 from .harness import run_agent
@@ -33,6 +34,7 @@ def reject_foreign_origin(request: Request) -> None:
 
 app = FastAPI(title="Cortex Agent", lifespan=lifespan, dependencies=[Depends(reject_foreign_origin)])
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 
 
 class ChatIn(BaseModel):
