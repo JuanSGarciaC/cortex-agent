@@ -29,9 +29,9 @@ export default function Rag() {
   async function search(e?: React.FormEvent) {
     e?.preventDefault();
     setError('');
-    if (!q.trim()) { setHits([]); return load(); }
     setBusy(true);
     try {
+      if (!q.trim()) { setHits([]); await load(); return; }
       const [, h] = await Promise.all([load(q), api.search(q, 5)]);
       setHits(h);
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
@@ -42,15 +42,19 @@ export default function Rag() {
     setUploading(true);
     setError('');
     try {
-      for (const f of Array.from(files)) await api.upload(f);
-      await Promise.all([load(q || undefined), loadDocs()]);
+      try {
+        for (const f of Array.from(files)) await api.upload(f);
+      } finally { await Promise.all([load(q || undefined), loadDocs()]); } // if one file fails, the ones before it are already stored
     } catch (err) { setError((err as Error).message); } finally { setUploading(false); if (fileRef.current) fileRef.current.value = ''; }
   }
 
   async function remove(id: number) {
-    await api.deleteDocument(id);
-    setHits((h) => h.filter((x) => x.doc_id !== id));
-    await Promise.all([load(q || undefined), loadDocs()]);
+    setError('');
+    try {
+      await api.deleteDocument(id);
+      setHits((h) => h.filter((x) => x.doc_id !== id));
+      await Promise.all([load(q || undefined), loadDocs()]);
+    } catch (err) { setError((err as Error).message); }
   }
 
   const neighbors = new Set(map?.neighbors ?? []);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FlaskConical, Loader2, Play } from 'lucide-react';
 import { api, fmtDate, fmtMs, fmtUsd, type Dataset, type EvalRun } from '../lib/api';
 
@@ -34,6 +34,8 @@ export default function Evals() {
   const [sel, setSel] = useState<{ run: EvalRun; r: Result } | null>(null);
   const [error, setError] = useState('');
   const [llm, setLlm] = useState(true);
+  const activeRef = useRef(active); // an eval can end after the user moved to another dataset
+  activeRef.current = active;
 
   useEffect(() => {
     api.datasets().then((d) => { setDatasets(d); if (d[0]) setActive(d[0].file); }).catch((e) => setError(e.message));
@@ -42,15 +44,20 @@ export default function Evals() {
   useEffect(() => {
     if (!active) return;
     setSel(null);
-    api.evalRuns(active).then(setRuns).catch((e) => setError(e.message));
+    loadRuns(active).catch((e) => setError(e.message));
   }, [active]);
+
+  async function loadRuns(file: string) {
+    const r = await api.evalRuns(file);
+    if (file === activeRef.current) setRuns(r);
+  }
 
   async function run() {
     setRunning(true);
     setError('');
     try {
       await api.runEval(active, 3);
-      setRuns(await api.evalRuns(active));
+      await loadRuns(active);
     } catch (err) { setError((err as Error).message); } finally { setRunning(false); }
   }
 
@@ -113,8 +120,10 @@ export default function Evals() {
                         const res = r.results.find((x) => x.case_id === cid);
                         const s = res ? score(r.kind, res) : 0;
                         return (
-                          <td key={r.id} className={`cell ${sel?.run.id === r.id && sel.r.case_id === cid ? 'sel' : ''}`} style={{ ...cellStyle(r.kind, res), animationDelay: `${(ri + ci) * 0.02}s` }} onClick={() => res && setSel({ run: r, r: res })}>
-                            {res ? (res.passed ? s.toFixed(1) : 'x') : ''}
+                          <td key={r.id}>
+                            <button className={`cell ${sel?.run.id === r.id && sel.r.case_id === cid ? 'sel' : ''}`} style={{ ...cellStyle(r.kind, res), animationDelay: `${(ri + ci) * 0.02}s` }} disabled={!res} aria-label={`${cid}, corrida ${r.id}: ${res ? (res.passed ? 'aprobado' : 'falló') : 'sin dato'}`} onClick={() => res && setSel({ run: r, r: res })}>
+                              {res ? (res.passed ? s.toFixed(1) : 'x') : ''}
+                            </button>
                           </td>
                         );
                       })}

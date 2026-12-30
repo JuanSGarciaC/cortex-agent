@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Activity, ArrowUp, KeyRound, MessageSquare, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { reducedMotion } from '../components/HomeFx';
 import Timeline from '../components/Timeline';
 import { api, fmtUsd, streamChat, type TraceEvent } from '../lib/api';
 
@@ -13,8 +14,9 @@ const SUGGESTIONS = [
   'Recuerda que prefiero respuestas en viñetas',
 ];
 
-// [12] or [chunk_id:12] in an answer is a chunk citation: render it as a chip.
-const withCitations = (text: string) => text.replace(/\[(?:chunk_id[:=\s]*)?(\d{1,6})\]/g, '[$1](#chunk-$1)');
+// [12] or [chunk_id:12] in an answer is a chunk citation: render it as a chip. Code is left alone: `list[0]` is not a citation.
+const withCitations = (text: string) =>
+  text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|\[(?:chunk_id[:=\s]*)?(\d{1,6})\]/g, (match, id) => (id ? `[${id}](#chunk-${id})` : match));
 
 function Answer({ text }: { text: string }) {
   return (
@@ -23,6 +25,8 @@ function Answer({ text }: { text: string }) {
         components={{
           a: ({ href, children }) =>
             href?.startsWith('#chunk-') ? <span className="cite" title={`Fragmento ${href.slice(7)}`}>{children}</span> : <a href={href} target="_blank" rel="noreferrer" style={{ color: 'var(--cyan)' }}>{children}</a>,
+          // Never load images: a document with hidden instructions could make the model leak data through the image URL.
+          img: ({ src, alt }) => <a href={src} target="_blank" rel="noreferrer" style={{ color: 'var(--cyan)' }}>{alt || src}</a>,
         }}
       >
         {withCitations(text)}
@@ -42,27 +46,47 @@ export default function Chat() {
   const [llm, setLlm] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
   const tlRef = useRef<HTMLDivElement>(null);
+  const viewSeq = useRef(0); // bumped whenever the view changes: a late response for another conversation is dropped
 
   const refreshConvs = () => api.conversations().then(setConvs).catch(() => {});
   useEffect(() => {
     refreshConvs();
     api.health().then((h) => setLlm(h.llm)).catch(() => {});
   }, []);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]);
-  useEffect(() => { tlRef.current?.scrollTo({ top: tlRef.current.scrollHeight, behavior: "smooth" }); }, [events]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' }); }, [turns]);
+  useEffect(() => { tlRef.current?.scrollTo({ top: tlRef.current.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' }); }, [events]);
 
   async function open(id: number) {
     if (busy) return;
-    setConvId(id);
-    setError('');
-    const conv = await api.conversation(id);
-    setTurns(conv.turns);
-    const last = conv.turns[conv.turns.length - 1];
-    setEvents(last?.run_id ? (await api.runEvents(last.run_id)).events : []);
+    const seq = ++viewSeq.current;
+    try {
+      const conv = await api.conversation(id);
+      const last = conv.turns[conv.turns.length - 1];
+      const evs = last?.run_id ? (await api.runEvents(last.run_id)).events : [];
+      if (seq !== viewSeq.current) return;
+      setConvId(id);
+      setTurns(conv.turns);
+      setEvents(evs);
+      setError('');
+    } catch (err) { if (seq === viewSeq.current) setError((err as Error).message); }
   }
+
+  // The run outlives the stream (lost connection, or the user left this page): wait for its answer.
+  const waiting = !busy && convId != null && turns[turns.length - 1]?.status === 'running';
+  useEffect(() => {
+    if (!waiting) return;
+    const seq = viewSeq.current;
+    const timer = setInterval(() => {
+      api.conversation(convId!).then((c) => {
+        if (seq === viewSeq.current && c.turns[c.turns.length - 1]?.status !== 'running') open(convId!);
+      }).catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [waiting, convId]);
 
   function reset() {
     if (busy) return;
+    viewSeq.current++;
     setConvId(null);
     setTurns([]);
     setEvents([]);
@@ -70,14 +94,18 @@ export default function Chat() {
   }
 
   async function remove(id: number) {
-    await api.deleteConversation(id);
-    if (id === convId) reset();
+    try {
+      await api.deleteConversation(id);
+      if (id === convId) reset();
+    } catch (err) { setError((err as Error).message); }
     refreshConvs();
   }
 
   async function send(text: string) {
     const message = text.trim();
-    if (!message || busy) return;
+    if (!message || busy || waiting) return;
+    viewSeq.current++;
+    let started = false, answered = false;
     setInput('');
     setError('');
     setBusy(true);
@@ -86,17 +114,21 @@ export default function Chat() {
     try {
       await streamChat(message, convId, (e) => {
         setEvents((prev) => [...prev, e]);
-        if (e.type === 'run_start') setConvId(e.data.conversation_id);
+        if (e.type === 'run_start') { started = true; setConvId(e.data.conversation_id); }
         if (e.type === 'answer' || (e.type === 'error' && e.data.where === 'harness')) {
+          answered = true;
           const answer = e.type === 'answer' ? e.data.text : e.data.message;
           const status = e.type === 'answer' ? e.data.status : 'error';
           setTurns((t) => t.map((turn, i) => (i === t.length - 1 ? { ...turn, answer, status, run_id: e.run_id } : turn)));
         }
       });
+      if (!answered) throw new Error('El servidor cerró la conexión antes de responder.');
     } catch (err) {
-      setError((err as Error).message);
-      setTurns((t) => t.slice(0, -1));
-      setInput(message);
+      if (!started) {
+        setError((err as Error).message);
+        setTurns((t) => t.slice(0, -1));
+        setInput(message);
+      } else if (!answered) setError('Se perdió la conexión, pero el agente sigue trabajando. La respuesta aparecerá aquí cuando termine.');
     } finally {
       setBusy(false);
       refreshConvs();
@@ -112,10 +144,10 @@ export default function Chat() {
           <Plus size={16} /> Nueva conversación
         </button>
         {convs.map((c) => (
-          <div key={c.id} className={`item ${c.id === convId ? 'active' : ''}`} onClick={() => open(c.id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && open(c.id)}>
+          <div key={c.id} className={`item ${c.id === convId ? 'active' : ''}`} onClick={() => open(c.id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(c.id)}>
             <MessageSquare size={14} />
             <span>{c.title}</span>
-            <button className="btn ghost icon danger" aria-label="Borrar conversación" onClick={(e) => { e.stopPropagation(); remove(c.id); }}><Trash2 size={13} /></button>
+            <button className="btn ghost icon danger" aria-label="Borrar conversación" disabled={(busy || waiting) && c.id === convId} onClick={(e) => { e.stopPropagation(); remove(c.id); }}><Trash2 size={13} /></button>
           </div>
         ))}
         {!convs.length && <p className="dim" style={{ fontSize: 12, padding: 8 }}>Aún no hay conversaciones.</p>}
@@ -165,7 +197,7 @@ export default function Chat() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }}
             />
-            <button className="btn primary icon" type="submit" disabled={busy || !input.trim()} aria-label="Enviar"><ArrowUp size={18} /></button>
+            <button className="btn primary icon" type="submit" disabled={busy || waiting || !input.trim()} aria-label="Enviar"><ArrowUp size={18} /></button>
           </form>
         </div>
       </section>
